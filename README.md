@@ -1,87 +1,135 @@
-# BASTION and BASTION-Bench
+<div align="center">
 
+# BASTION
+
+### Spend decoding compute where it pays off.
+
+**Budget-aware adaptive test-time compute for semantic-ID generative recommendation,**<br>
+**plus BASTION-Bench, a model-agnostic benchmark for recommendation under a latency budget.**
+
+[![Paper](https://img.shields.io/badge/paper-Computers%2015%2811%29%3A807-b31b1b.svg)](https://doi.org/10.3390/computers15110807)
 [![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776ab.svg)](pyproject.toml)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.1%2B-ee4c2c.svg)](https://pytorch.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Budget-aware adaptive test-time compute for semantic-ID generative recommendation, plus a
-model-agnostic benchmark for accuracy under a compute budget.**
+[Paper](https://doi.org/10.3390/computers15110807) ·
+[Quick start](#quick-start) ·
+[Benchmark your model](#benchmark-your-own-model) ·
+[Protocol](docs/benchmark.md) ·
+[Reproducibility](docs/reproducibility.md)
 
-This repository is an improved and extended implementation based on the paper
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/paper_frontier_dark.png">
+  <img alt="Accuracy versus mean latency on Amazon-Beauty as reported in Table 9 of the paper. BASTION's frontier lies above TIGER, TIGER-SC, TIGER-TV and LatentR3 at every budget; at 14.5 ms it reaches NDCG@10 0.0441 against 0.0369 for TIGER at 14.6 ms." src="docs/assets/paper_frontier_light.png" width="760">
+</picture>
 
-> Aowei Shen and Wenhe Liu. *Budget-Aware Adaptive Test-Time Compute with Hierarchical
-> Self-Verification for Semantic ID Generative Recommendation.* Computers 15(11):807, 2026.
-> [doi:10.3390/computers15110807](https://doi.org/10.3390/computers15110807)
+<sub>Operating points reported in the paper (Table 9; data in <a href="docs/paper_results.md">docs/paper_results.md</a>). See <a href="#project-status">Project status</a>.</sub>
 
-It contains two things:
+</div>
 
-1. **BASTION**, the method of the paper. A router predicts, for every request, the NDCG gain of
-   each decoding configuration on a finite menu (beam width, number of samples, verification
-   depth) and picks the configuration with the largest gain net of a priced latency cost. It
-   comes with a hierarchical process verifier over the residual-quantization levels,
-   codeword-consistency voting, a listwise terminal verifier, and budget-constrained GRPO
-   whose price is set by dual ascent.
-2. **BASTION-Bench**, a benchmark that any sequential or generative recommender can use. It
-   provides shared, checksummed splits of five public datasets; full-catalogue
-   Recall/NDCG/MRR; batch-1 latency at the mean, median and 99th percentile;
-   accuracy-versus-latency frontiers and the budget-aligned gain; and paired significance
-   tests across users and seeds.
+---
 
-> **Status of this release.** The code here improves on the original code release of the paper:
-> it fixes several defects and adds the experiment tooling the release lacked. Where its
-> behaviour departs from the text of the paper, the change is listed in
-> [docs/differences_from_paper.md](docs/differences_from_paper.md). This version has been
-> tested end to end on synthetic data only. It has **not** yet been run on the five benchmarks,
-> so the numbers quoted below are the ones reported in the paper, not results of this code.
-> [docs/reproducibility.md](docs/reproducibility.md) tracks, table by table, what is
-> implemented and what has been re-run.
+## Why BASTION?
 
-## Contents
+Semantic-ID generative recommenders (TIGER and its successors) decode every request with the
+same beam width. Requests are not alike, though. A user with fifty consistent interactions is
+served almost perfectly by a narrow beam. A cold-start, drifting or long-tail user needs a much
+wider search. A fixed beam wastes compute on the first kind of user and starves the second.
 
-- [Installation](#installation)
-- [Quick start](#quick-start)
-- [Benchmark your own model](#benchmark-your-own-model)
-- [Train and evaluate BASTION](#train-and-evaluate-bastion)
-- [Systems](#systems)
-- [Results reported in the paper](#results-reported-in-the-paper)
-- [Repository layout](#repository-layout)
-- [Citation](#citation)
+BASTION treats inference compute as a budget to be allocated. For every request, a lightweight
+router predicts **how much NDCG each decoding configuration would add** over the cheapest one,
+prices that against the configuration's latency, and spends compute only where the predicted
+gain is worth its cost. The search operators it routes between are built for the structure of
+semantic identifiers.
 
-## Installation
+**What the paper reports**
 
-```bash
-git clone https://github.com/OWNER/REPO.git && cd REPO
-pip install -e .            # numpy + torch only
-pip install -e ".[all]"     # + sentence-transformers (paper's text encoder), scipy, matplotlib, pytest
+- **+5.7% to +8.7% NDCG@10** over the strongest baseline on five benchmarks, at a mean latency
+  no higher than a beam-20 TIGER decoder.
+- **+19.5% NDCG@10 over TIGER on Amazon-Beauty at the same mean latency** (14.5 ms vs 14.6 ms;
+  the median and P99 are 0.9 ms and 7.0 ms higher). TIGER does not reach that accuracy at any
+  beam width up to 200.
+- **Above every baseline frontier at every evaluated budget**, on all three datasets whose
+  frontiers were measured.
+- **About half of the gain comes from where the compute goes.** A random policy with exactly
+  the same configuration mix recovers only 10.3 of the 19.5 points.
+- **Compute follows need.** Cold-start users receive 3.1× the initial beam width of
+  long-history users, and gain +40.3% NDCG@10 over TIGER.
+
+> [!NOTE]
+> These are the paper's numbers. This release has been verified end to end on synthetic data and
+> has not yet been re-run on the five benchmarks. See [Project status](#project-status).
+
+## Highlights
+
+| | |
+|---|---|
+| **Marginal-utility routing** | The router regresses the *gain* of each configuration over the cheapest one, not a difficulty score, and selects with the Lagrangian rule `argmax û(x,a) − λ·C(a)`, which is optimal on a finite menu when the gains are known (Proposition 2). |
+| **Search operators native to semantic IDs** | A process verifier scores prefixes at every RQ-VAE level; codeword-consistency voting recombines samples position by position and projects onto the identifier trie, so only valid items come out; a listwise verifier that is not factorized along code levels reranks the pool; a geometrically contracting beam decodes 48% fewer codewords at equal initial width (66 instead of 128 at B = 32). |
+| **A budget in milliseconds** | Budget-constrained GRPO prices compute with a Lagrange multiplier updated by dual ascent. At serving time, a price calibrator sets the price for any feasible mean-latency target without retraining. |
+| **A benchmark anyone can use** | Shared checksummed splits, full-catalogue metrics, batch-1 latency (mean / P50 / P99), frontiers and budget-aligned gain. Connect a model through a single method, or bring a JSONL file of predictions from any framework. |
+| **Statistics done properly** | Paired t-tests, two-way (user × seed) cluster-robust confidence intervals and bias-corrected bootstrap intervals, built into the report. |
+| **Batteries included** | 12 systems and controls, 7 serving-time ablations, SASRec and Popularity baselines, loaders for 5 public datasets, 43 tests (including statistical tests that the stochastic beam samples exactly), CI on every push. |
+
+## How it works
+
+```mermaid
+flowchart LR
+    H["User history"] --> E["Encoder"]
+    E --> R{"Marginal-utility router<br/>argmax û(x,a) − λ·C(a)"}
+    R -->|"easy request<br/>B = 5"| S
+    R -->|"hard request<br/>B = 48, S = 8, ν = 2"| S
+    S["Constrained beam over RQ levels<br/>width B·γ^(l−1), level verifiers prune prefixes"] --> P["Candidate pool"]
+    R -.->|"S > 1"| V["Codeword-consistency voting<br/>projected onto the trie"]
+    V --> P
+    P --> T["Listwise terminal verifier"]
+    T --> K["Top-K items"]
 ```
 
-Python ≥ 3.10 and PyTorch ≥ 2.1 are required. Everything also runs on CPU.
+Training follows the staged schedule of the paper: RQ-VAE tokenizer → supervised generator →
+verifiers → compute ladder → router → budget-constrained GRPO (reward = NDCG − λ·cost, with λ
+set by dual ascent) → verifier refresh → GRPO. One command runs all of it:
+`bastion-bench train`.
+
+## BASTION-Bench at a glance
+
+| | A common shortcut | BASTION-Bench |
+|---|---|---|
+| **Ranking** | 100 sampled negatives | full catalogue, no negative sampling |
+| **Splits** | re-derived in every codebase | exported once, SHA-256 checksummed, framework-independent |
+| **Cost** | omitted, or FLOPs only | batch-1 latency at mean / P50 / P99, plus tokens and GFLOPs |
+| **Comparison under a budget** | one operating point per method | accuracy-versus-latency frontiers and the budget-aligned gain |
+| **Significance** | none, or a t-test over users only | paired t-test, two-way clustered CI, bootstrap CI |
+| **Integration** | port the model into one framework | implement one method, or submit a predictions file |
 
 ## Quick start
 
-On a laptop CPU, the following runs the complete protocol on synthetic data in under a
-minute: training, evaluation of every system, two baselines, two seeds, and a report.
-
 ```bash
+git clone https://github.com/OWNER/REPO.git && cd REPO
+pip install -e ".[all]"        # or `pip install -e .` for numpy + torch only
+
+# Full protocol on synthetic data in under a minute on a laptop CPU:
+# training, 12 systems, SASRec + Popularity, two seeds, significance tests, report.
 bastion-bench benchmark --preset smoke --seeds 2021 2022 --output runs/smoke \
     --max-requests 60 --calibration-requests 60 --sasrec-epochs 5
 cat runs/smoke/REPORT.md
-pytest -q                   # 43 tests, about 30 s
+
+pytest -q                      # 43 tests, about 30 s
 ```
 
-The `smoke` preset shrinks every model so that the run is quick. Its numbers only show that
-the pipeline works; they say nothing about the method.
+The `smoke` preset shrinks every model so the run is quick. Its numbers only show that the
+pipeline works; they say nothing about the method.
 
 ## Benchmark your own model
 
-Start by exporting a dataset's splits. This writes plain files with SHA-256 checksums, so every
-framework sees the same users, items and leave-one-out targets:
+Export a dataset once (raw files: [docs/data.md](docs/data.md)):
 
 ```bash
-bastion-bench prepare --dataset ml-1m --output splits/ml-1m     # see docs/data.md for raw files
+bastion-bench prepare --dataset ml-1m --output splits/ml-1m
 ```
 
-**Option A: Python.** Any object with a `name` and a `recommend(request, k)` method can be
-benchmarked:
+**Option A: Python.** Anything with a `name` and a `recommend(request, k)` method can be benchmarked:
 
 ```python
 from bastion.bench import Recommendation, load_splits, run
@@ -96,13 +144,10 @@ dataset = load_splits("splits/ml-1m")
 rows = dataset.test_requests()
 result = run(MyModel(), as_requests(rows), targets_of(rows), device="cuda")
 print(result.summary())                       # Recall/NDCG/MRR@5,10 and mean/P50/P99 latency
-result.save("runs/ml-1m/seed-2021")           # per-request records for significance tests
+result.save("runs/ml-1m/seed-2021")
 ```
 
-[examples/benchmark_your_model.py](examples/benchmark_your_model.py) is a complete example.
-
-**Option B: a predictions file from any framework.** Write one JSON line per test user and
-score it:
+**Option B: a predictions file from any framework.** One JSON line per test user:
 
 ```json
 {"user": 17, "items": [523, 88, 1024, 7, 61, 300, 12, 9, 45, 2], "latency_ms": 3.1}
@@ -113,104 +158,92 @@ bastion-bench score --splits splits/ml-1m --predictions preds.jsonl --name GRU4R
     --output runs/ml-1m/seed-2021
 ```
 
-**Compare systems across seeds.** Pass one result directory per seed:
+**Compare across seeds**, with paired, clustered and bootstrap statistics:
 
 ```bash
 bastion-bench compare --results runs/ml-1m/seed-2021 runs/ml-1m/seed-2022 runs/ml-1m/seed-2023 \
     --reference SASRec --bootstrap 10000 --output runs/ml-1m/comparison
 ```
 
-This reports, for each system, the paired difference with a two-way (user × seed)
-cluster-robust 95% interval, a bias-corrected bootstrap interval, and a paired t-test. The
-protocol, file formats and statistics are specified in [docs/benchmark.md](docs/benchmark.md).
+A complete example is in [examples/benchmark_your_model.py](examples/benchmark_your_model.py);
+[docs/benchmark.md](docs/benchmark.md) specifies the protocol, file formats and statistics.
 
 ## Train and evaluate BASTION
 
 ```bash
-# 1. data (raw files from the original providers; see docs/data.md)
-bastion-bench prepare --dataset amazon-beauty --output splits/amazon-beauty
+bastion-bench prepare       --dataset amazon-beauty --output splits/amazon-beauty
+bastion-bench train         --splits splits/amazon-beauty --device cuda --output runs/beauty/seed-2021
+bastion-bench measure-costs --splits splits/amazon-beauty --device cuda --run runs/beauty/seed-2021 \
+                            --output runs/beauty/menu.json        # menu latency on *your* hardware
+bastion-bench evaluate      --splits splits/amazon-beauty --device cuda --run runs/beauty/seed-2021 \
+                            --menu runs/beauty/menu.json --budget-ms 14.5 \
+                            --ablations no-level-verifier no-voting
+bastion-bench frontier      --splits splits/amazon-beauty --device cuda --run runs/beauty/seed-2021 \
+                            --menu runs/beauty/menu.json
 
-# 2. train every stage of the pipeline (tokenizer, generator, verifiers, ladder, router, GRPO)
-bastion-bench train --splits splits/amazon-beauty --device cuda --output runs/beauty/seed-2021
-
-# 3. measure the menu's latency on *your* hardware (the default costs are the paper's A100 values)
-bastion-bench measure-costs --splits splits/amazon-beauty --device cuda \
-    --run runs/beauty/seed-2021 --output runs/beauty/menu.json
-
-# 4. evaluate BASTION, its controls and ablations at a latency budget
-bastion-bench evaluate --splits splits/amazon-beauty --device cuda --run runs/beauty/seed-2021 \
-    --menu runs/beauty/menu.json --budget-ms 14.5 --ablations no-level-verifier no-voting
-
-# 5. accuracy-versus-latency frontiers and budget-aligned gain
-bastion-bench frontier --splits splits/amazon-beauty --device cuda --run runs/beauty/seed-2021 \
-    --menu runs/beauty/menu.json
-
-# or all of it, over five seeds, with SASRec and Popularity baselines and a report:
-bash scripts/reproduce_paper.sh amazon-beauty cuda
+bash scripts/reproduce_paper.sh amazon-beauty cuda               # everything, five seeds
 ```
 
-Any hyperparameter can be changed with `--set section.field=value`, for example
-`--set search.voting_mode=off grpo.first_phase_steps=0`. `evaluate`, `frontier` and
-`measure-costs` start from the configuration stored with the checkpoint; only `--set` and
-`--menu` change it. Defaults are the values in Section 5.4
-of the paper. Training at those defaults is expensive (see
-[docs/reproducibility.md](docs/reproducibility.md#compute)).
+Every hyperparameter defaults to Section 5.4 of the paper and can be changed with
+`--set section.field=value` (for example `--set search.voting_mode=off`). `evaluate`, `frontier`
+and `measure-costs` start from the configuration stored with the checkpoint; only `--set` and
+`--menu` change it. Training at the paper's defaults is expensive; see
+[docs/reproducibility.md](docs/reproducibility.md#compute) for how to scale it down.
 
-## Systems
+## Systems included
 
 | Name | What it is | Generator |
 |---|---|---|
 | `TIGER`, `TIGER-BS50` | trie-constrained beam search, width 20 / 50 | supervised |
 | `TIGER-SC` | 8 stochastic beam searches of width 10, majority vote over identifiers | supervised |
-| `TIGER-TV`, `TIGER-TV-B15` | TIGER + terminal listwise verifier and candidate pool | supervised |
+| `TIGER-TV`, `TIGER-TV-B15` | TIGER + listwise terminal verifier and candidate pool | supervised |
 | `BASTION` | marginal-utility router over the 12-configuration menu | post-trained |
-| `BASTION-U` | the most expensive configuration (a12) for every request (not budget-matched) | post-trained |
-| `BASTION-U-iso` | request-independent a6/a8 mixture at BASTION's nominal mean cost | post-trained |
+| `BASTION-U` | the most expensive configuration for every request (not budget-matched) | post-trained |
+| `BASTION-U-iso` | request-independent mixture at BASTION's nominal mean cost | post-trained |
 | `BASTION-R` | BASTION's configuration frequencies, assigned at random | post-trained |
-| `BASTION-noGRPO` | router after pretraining, no budget-constrained GRPO, same budget | supervised |
-| `router-entropy`, `router-difficulty` | BASTION's configuration mix, placed by entropy / by a difficulty classifier | post-trained |
-| `ablation:*` | serving-time ablations of Table 10 (`--ablations`) | post-trained |
-| `SASRec`, `Popularity` | reference baselines (`bastion-bench baseline`) | – |
+| `BASTION-noGRPO` | pretrained router without budget-constrained GRPO, same budget | supervised |
+| `router-entropy`, `router-difficulty` | BASTION's compute mix, placed by entropy / by predicted difficulty | post-trained |
+| `ablation:*` | serving-time ablations of Table 10 | post-trained |
+| `SASRec`, `Popularity` | reference baselines | – |
 
-## Results reported in the paper
+## Project status
 
-These values are **copied from the paper** (Tables 6–8). They are not outputs of this repository;
-see the status note above. NDCG@10, full-catalogue ranking, mean of five seeds:
+This repository is an improved and extended implementation of the paper, released by its
+authors. Compared with the code originally supplied with the article, it fixes 18 defects, each
+with a regression test, and adds the benchmark and the experiment tooling. Where its behaviour
+departs from the text of the paper, the change is recorded in
+[docs/differences_from_paper.md](docs/differences_from_paper.md).
 
-| System | Amazon-Beauty | Amazon-Games | MovieLens-1M | MovieLens-25M | MicroLens-100K |
-|---|---|---|---|---|---|
-| TIGER | 0.0369 | 0.0345 | 0.0986 | 0.0687 | 0.0409 |
-| TIGER-TV | 0.0397 | 0.0373 | 0.1043 | 0.0733 | 0.0443 |
-| LatentR3 | 0.0406 | 0.0379 | 0.1056 | 0.0745 | 0.0450 |
-| BASTION-U-iso | 0.0418 | 0.0391 | 0.1078 | 0.0760 | 0.0461 |
-| BASTION | 0.0441 | 0.0412 | 0.1116 | 0.0791 | 0.0486 |
-
-On Amazon-Beauty (one A100, batch size 1), the paper reports a mean / P99 latency of
-14.6 / 21.6 ms for TIGER and 14.5 / 28.6 ms for BASTION. When you reproduce a table with this
-code, please open an issue or pull request with your numbers, configuration and hardware.
+All numbers on this page come from the paper; [docs/paper_results.md](docs/paper_results.md)
+collects them. This release has been verified end to end on synthetic data, and the full
+five-dataset protocol has not yet been re-run with it. Progress is tracked table by table in
+[docs/reproducibility.md](docs/reproducibility.md). Reproduction reports are very welcome; use
+the *Reproduction report* issue template.
 
 ## Repository layout
 
 ```
 bastion/
-  bench/         model-agnostic benchmark: protocol, runner, splits, predictions, frontier, stats, report
-  baselines/     SASRec and Popularity reference baselines
-  data/          dataset loaders (Amazon Reviews 2023, MovieLens, MicroLens) and text encoders
-  tokenizer/     RQ-VAE, semantic identifiers, identifier trie
-  models/        generator backbone, router, verifiers, matrix factorization
-  inference/     menu, constrained decoding (incl. Gumbel-top-k), voting, candidate pool, engine
-  training/      the staged pipeline of Table 2 and checkpoint I/O
-  evaluation/    BASTION policies, controls, analyses (strata, entropy × utility, prefix retention)
-  cli.py         `bastion-bench` command line
-docs/            benchmark protocol, data, reproducibility status, differences from the paper
-examples/        benchmarking your own model
-scripts/         smoke test and the full reproduction script
-tests/           unit and end-to-end tests
+  bench/        model-agnostic benchmark: protocol, runner, splits, predictions, frontier, stats, report
+  baselines/    SASRec and Popularity
+  data/         loaders for Amazon Reviews 2023, MovieLens and MicroLens; text encoders
+  tokenizer/    RQ-VAE, semantic identifiers, identifier trie
+  models/       generator, router, verifiers, matrix factorization
+  inference/    menu, constrained decoding (incl. Gumbel-top-k), voting, candidate pool, engine
+  training/     the staged pipeline and checkpoint I/O
+  evaluation/   policies, controls, analyses (strata, entropy × utility, prefix retention)
+  cli.py        the `bastion-bench` command line
+docs/           protocol, data, paper results, reproducibility, differences from the paper
+examples/       benchmarking your own model
+scripts/        smoke test and full reproduction script
+tests/          unit, statistical and end-to-end tests
 ```
 
-## Citation
+## Contributing
 
-If you use the method or the benchmark, please cite the paper:
+Reproduction reports, new baselines and fixes are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Citation
 
 ```bibtex
 @article{shen2026bastion,
@@ -228,5 +261,5 @@ If you use the method or the benchmark, please cite the paper:
 
 ## License
 
-Code: MIT (see [LICENSE](LICENSE)). The datasets are not redistributed and remain under their
+Code: MIT ([LICENSE](LICENSE)). The datasets are not redistributed and remain under their
 providers' licenses.
