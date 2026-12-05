@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bastion-rec"
+version = "0.2.0"
+description = "Budget-aware adaptive test-time compute for semantic-ID generative recommendation, with a model-agnostic benchmark"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Aowei Shen" }, { name = "Wenhe Liu" }]
+keywords = ["recommendation", "generative retrieval", "semantic IDs", "benchmark", "test-time compute"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["numpy>=1.24", "torch>=2.1"]
+
+[project.optional-dependencies]
+text = ["sentence-transformers>=2.2"]
+stats = ["scipy>=1.10"]
+plot = ["matplotlib>=3.7"]
+dev = ["pytest>=7.0"]
+all = ["sentence-transformers>=2.2", "scipy>=1.10", "matplotlib>=3.7", "pytest>=7.0"]
+
+[project.scripts]
+bastion-bench = "bastion.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["bastion*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

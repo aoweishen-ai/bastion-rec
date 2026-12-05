@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the article below."
+title: "BASTION and BASTION-Bench"
+version: 0.2.0
+license: MIT
+authors:
+  - family-names: Shen
+    given-names: Aowei
+  - family-names: Liu
+    given-names: Wenhe
+preferred-citation:
+  type: article
+  title: "Budget-Aware Adaptive Test-Time Compute with Hierarchical Self-Verification for Semantic ID Generative Recommendation"
+  authors:
+    - family-names: Shen
+      given-names: Aowei
+      affiliation: "Department of Statistics, University of Washington"
+    - family-names: Liu
+      given-names: Wenhe
+      affiliation: "School of Computer Science, Carnegie Mellon University"
+  journal: "Computers"
+  volume: 15
+  issue: 11
+  start: 807
+  year: 2026
+  doi: "10.3390/computers15110807"
